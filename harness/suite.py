@@ -282,22 +282,124 @@ def dual_slot_view() -> dict[str, Any]:
     return ds.run_dual(a, b)
 
 
-def batch_fields_view() -> dict[str, Any]:
-    script = SCRIPTS / "run_batch_fields.sh"
-    target = FIX / "batch_two_good_one_bad"
-    proc = subprocess.run(
-        ["bash", str(script), str(target)],
-        cwd=str(ROOT),
-        capture_output=True,
-        text=True,
-        timeout=600,
+def batch_fields_view(fixture: str | None = None, mode: str | None = None) -> dict[str, Any]:
+    """多场次批跑：逐场走单场帽内路径，再按当前听边门闩出有效过关集合。"""
+    try:
+        from harness import batch_policy as bp
+    except ImportError:
+        from . import batch_policy as bp  # type: ignore
+
+    fixture = fixture or "batch_two_good_one_bad"
+    if mode is not None and mode not in bp.MODES:
+        return {
+            "title": "多场次批跑",
+            "summary": f"未知听边档位：{mode}",
+            "lines": [f"合法档位：{'、'.join(bp.MODES)}"],
+            "ok": False,
+        }
+    try:
+        result = bp.run_batch(fixture, mode)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        return {
+            "title": "多场次批跑",
+            "summary": "批跑未完成",
+            "lines": [str(exc)],
+            "ok": False,
+        }
+    payload = result.to_payload()
+    lines = [
+        f"听边档位：{payload['mode_axis']}（{payload['mode']}）",
+        "有效过关集合："
+        + ("空集" if not payload["effective_passed"] else "、".join(payload["effective_passed"])),
+    ]
+    lines.extend(
+        f"{f['name']} · 帽内灯 {'过' if f['own_ok'] else '灭'} · "
+        f"{'在有效集合内' if f['in_effective_set'] else '不在有效集合'}"
+        for f in payload["fields"]
     )
-    lines = [ln for ln in (proc.stdout + "\n" + proc.stderr).splitlines() if ln.strip()][-14:]
     return {
         "title": "多场次批跑",
-        "summary": "批跑已落摘要" if proc.returncode == 0 else "批跑未完成",
-        "lines": lines or ["无批跑输出"],
-        "ok": proc.returncode == 0,
+        "summary": payload["summary"],
+        "lines": lines,
+        "ok": payload["ok"],
+        "table": {
+            "headers": ["场次", "帽内灯(各场自身)", "退出码", "有效集合成员"],
+            "rows": [
+                [
+                    f["name"],
+                    "过帽" if f["own_ok"] else "帽内炸灯",
+                    str(f["exit_code"]),
+                    "是" if f["in_effective_set"] else "否（不得宣称本批过关）",
+                ]
+                for f in payload["fields"]
+            ],
+        },
+        "report": "听边="
+        + payload["mode"]
+        + "；有效过关集合=["
+        + ",".join(payload["effective_passed"])
+        + "]。集合外场次一律不算本批过关，各场帽内灯只代表该场自身结果。",
+        "mode": payload["mode"],
+        "mode_axis": payload["mode_axis"],
+        "effective_passed": payload["effective_passed"],
+        "fixture": payload["fixture"],
+    }
+
+
+def batch_policy_view(mode: str | None = None, fixture: str | None = None) -> dict[str, Any]:
+    """读当前听边与最近一批裁定；换边只重裁定，不重跑求解器。"""
+    try:
+        from harness import batch_policy as bp
+    except ImportError:
+        from . import batch_policy as bp  # type: ignore
+
+    if mode is not None:
+        try:
+            bp.set_mode(mode)
+        except ValueError as exc:
+            return {"title": "批跑听边", "summary": str(exc), "lines": [], "ok": False}
+        bp.re_gate_all(bp.current_mode())
+
+    cur = bp.current_mode()
+    fixture = fixture or "batch_two_good_one_bad"
+    last = bp.load_last_result(fixture, cur)
+    lines = [
+        f"当前听边：{bp.MODE_AXIS[cur]}（{cur}）",
+        f"持久化文件：{bp.policy_file()}",
+    ]
+    rows: list[list[str]] = []
+    effective: list[str] = []
+    if last is not None:
+        payload = last.to_payload()
+        effective = payload["effective_passed"]
+        lines.append(
+            f"最近一批 {payload['fixture']} 有效过关集合："
+            + ("空集" if not effective else "、".join(effective))
+        )
+        rows = [
+            [
+                f["name"],
+                "过帽" if f["own_ok"] else "帽内炸灯",
+                "是" if f["in_effective_set"] else "否",
+            ]
+            for f in payload["fields"]
+        ]
+    else:
+        lines.append("尚无已落盘批跑结果，先跑一次多场次批跑")
+    return {
+        "title": "批跑听边",
+        "summary": f"听边={cur}，冷启后仍贴同一档",
+        "lines": lines,
+        "ok": True,
+        "table": (
+            {"headers": ["场次", "帽内灯", "有效集合成员"], "rows": rows}
+            if rows
+            else None
+        ),
+        "mode": cur,
+        "mode_axis": bp.MODE_AXIS[cur],
+        "effective_passed": effective,
+        "fixture": fixture,
     }
 
 
@@ -318,15 +420,59 @@ def suite_view() -> dict[str, Any]:
     ]
     ok = all(v for _, v in checks)
     lines = [f"{name} · {'过关' if v else '未过'}" for name, v in checks]
+
+    # 通关并表上的批跑有效过关集合：只贴当前听边，读已落盘裁定、不重跑求解器。
+    # 单场六项保持原过灭规矩，不被批跑听边偷换。
+    try:
+        from harness import batch_policy as bp
+    except ImportError:
+        from . import batch_policy as bp  # type: ignore
+    mode = bp.current_mode()
+    batch_rows: list[list[str]] = []
+    effective: list[str] = []
+    batch_block_ok = True
+    raw = bp.load_last_result("batch_two_good_one_bad", mode)
+    if raw is not None:
+        payload = raw.to_payload()
+        effective = payload["effective_passed"]
+        for f in payload["fields"]:
+            # 各场帽内灯与截面不得宣称集合外场次仍算本批过关
+            claimed = f["in_effective_set"]
+            consistent = claimed == (f["name"] in effective)
+            batch_block_ok = batch_block_ok and consistent
+            batch_rows.append([
+                f["name"],
+                "过帽" if f["own_ok"] else "帽内炸灯",
+                "是" if f["in_effective_set"] else "否",
+            ])
+        lines.append(
+            f"批跑听边 · {bp.MODE_AXIS[mode]} · 有效集合："
+            + ("空集" if not effective else "、".join(effective))
+        )
+    else:
+        lines.append(f"批跑听边 · {bp.MODE_AXIS[mode]} · 尚无批跑结果")
+
     return {
         "title": "通关并表",
         "summary": "各步并表均过关" if ok else "并表未齐，尚有未过项",
         "lines": lines,
-        "ok": ok,
+        "ok": ok and batch_block_ok,
         "table": {
             "headers": ["步骤", "结果"],
             "rows": [[n, "过关" if v else "未过"] for n, v in checks],
         },
+        "batch_table": (
+            {
+                "title": f"批跑有效过关集合（听边：{bp.MODE_AXIS[mode]}）",
+                "headers": ["场次", "帽内灯(各场自身)", "本批有效集合"],
+                "rows": batch_rows,
+            }
+            if batch_rows
+            else None
+        ),
+        "mode": mode,
+        "mode_axis": bp.MODE_AXIS[mode],
+        "effective_passed": effective,
         "report": "误差压在帽内且访存巡检干净，边壁与热斑页与并表一致。"
         if ok
         else "帽内校核、访存巡检、边壁与热斑须同时过关，缺一则并表未齐。",

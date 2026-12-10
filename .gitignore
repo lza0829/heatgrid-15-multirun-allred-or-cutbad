@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 求解器构建产物
+build/
+
+# 批跑与运行产物（听边状态、摘要、输出表均为运行期数据）
+data/runs/
+
+# 前端
+node_modules/
+dist/

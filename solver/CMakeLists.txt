@@ -20,10 +20,16 @@ target_include_directories(heatgrid_core PUBLIC include)
 add_executable(heat_solve src/main_solve.cpp)
 target_link_libraries(heat_solve PRIVATE heatgrid_core)
 
+# 批跑门闩单测（ctest）
+enable_testing()
+add_executable(test_batch_gate tests/test_batch_gate.cpp)
+target_link_libraries(test_batch_gate PRIVATE heatgrid_core)
+add_test(NAME batch_gate COMMAND test_batch_gate)
+
 # Optional ASan build target via -DHEATGRID_ASAN=ON
 option(HEATGRID_ASAN "Build with AddressSanitizer" OFF)
 if(HEATGRID_ASAN)
-  foreach(tgt heatgrid_core heat_solve)
+  foreach(tgt heatgrid_core heat_solve test_batch_gate)
     target_compile_options(${tgt} PRIVATE -fsanitize=address -fno-omit-frame-pointer -g)
     target_link_options(${tgt} PRIVATE -fsanitize=address)
   endforeach()

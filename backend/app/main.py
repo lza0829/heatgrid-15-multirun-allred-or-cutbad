@@ -8,8 +8,19 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from harness import suite
+
+
+class BatchRunReq(BaseModel):
+    fixture: str | None = None
+    mode: str | None = None
+
+
+class BatchPolicyReq(BaseModel):
+    mode: str | None = None
+    fixture: str | None = None
 
 app = FastAPI(title="热格", version="0.1.0")
 app.add_middleware(
@@ -28,10 +39,16 @@ def ui_only(payload: dict) -> dict:
     }
     if payload.get("table") is not None:
         out["table"] = payload["table"]
+    if payload.get("batch_table") is not None:
+        out["batch_table"] = payload["batch_table"]
     if payload.get("report"):
         out["report"] = payload["report"]
     if "ok" in payload:
         out["ok"] = bool(payload["ok"])
+    # 批跑听边可展示字段
+    for key in ("mode", "mode_axis", "effective_passed", "fixture"):
+        if key in payload:
+            out[key] = payload[key]
     return out
 
 
@@ -88,8 +105,20 @@ def api_dual():
 
 
 @app.post("/api/batch")
-def api_batch():
-    return ui_only(suite.batch_fields_view())
+def api_batch(req: BatchRunReq | None = None):
+    req = req or BatchRunReq()
+    return ui_only(suite.batch_fields_view(fixture=req.fixture, mode=req.mode))
+
+
+@app.get("/api/batch/policy")
+def api_batch_policy_get():
+    return ui_only(suite.batch_policy_view())
+
+
+@app.post("/api/batch/policy")
+def api_batch_policy(req: BatchPolicyReq | None = None):
+    req = req or BatchPolicyReq()
+    return ui_only(suite.batch_policy_view(mode=req.mode, fixture=req.fixture))
 
 
 @app.get("/api/guide")

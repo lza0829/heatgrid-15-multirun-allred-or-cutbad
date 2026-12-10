@@ -211,8 +211,27 @@ body {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
   margin-top: 0.4rem;
+  align-items: center;
+}
+
+select {
+  font-family: var(--font-body);
+  font-weight: 700;
+  border: 2px solid var(--ink);
+  background: #fff8f2;
+  color: var(--ink);
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+select:disabled {
+  opacity: 0.55;
+  cursor: wait;
+  box-shadow: none;
 }
 
 button {

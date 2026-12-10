@@ -19,6 +19,7 @@ const STEPS = [
   ["/walls", "边壁设定"],
   ["/spots", "热斑清单"],
   ["/sanitize", "访存巡检"],
+  ["/batch", "多场批跑"],
   ["/pass", "通关并表"],
   ["/howto", "使用须知"],
 ];
@@ -157,15 +158,193 @@ function SanitizePage() {
 
 function PassPage() {
   const { data, err, busy, load } = usePage("/api/suite", "POST");
+  const batchTable = data?.batch_table;
   return (
-    <Sheet
-      title="通关并表"
-      data={data}
-      err={err}
-      busy={busy}
-      onRun={load}
-      runLabel="并表裁定"
-    />
+    <>
+      <Sheet
+        title="通关并表"
+        data={data}
+        err={err}
+        busy={busy}
+        onRun={load}
+        runLabel="并表裁定"
+      />
+      {batchTable && (
+        <article className="sheet">
+          <div className="sheet-head">
+            <h1>{batchTable.title}</h1>
+          </div>
+          <p className="lead">
+            听边档位：{data?.mode_axis}（{data?.mode}）；有效过关集合：
+            {data?.effective_passed?.length
+              ? data.effective_passed.join("、")
+              : "空集"}
+          </p>
+          <table className="grid-table">
+            <thead>
+              <tr>
+                {batchTable.headers.map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {batchTable.rows.map((row, i) => (
+                <tr key={i}>
+                  {row.map((cell, j) => (
+                    <td key={j}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="memo">
+            集合外场次不得宣称本批过关；各场帽内灯只代表该场自身过灭，听边换面只动有效集合。
+          </div>
+        </article>
+      )}
+    </>
+  );
+}
+
+const BATCH_FIXTURES = [
+  "batch_two_good_one_bad",
+  "batch_bad_first_two_good",
+  "batch_one_good_two_bad",
+  "batch_two_bad_good_first",
+];
+
+function BatchPage() {
+  const [data, setData] = useState(null);
+  const [policy, setPolicy] = useState(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [fixture, setFixture] = useState(BATCH_FIXTURES[0]);
+
+  const refreshPolicy = useCallback(async () => {
+    const d = await api("/api/batch/policy");
+    setPolicy(d);
+  }, []);
+
+  useEffect(() => {
+    refreshPolicy().catch((e) => setErr(String(e.message || e)));
+  }, [refreshPolicy]);
+  const runBatch = async (mode) => {
+    setBusy(true);
+    setErr("");
+    try {
+      const d = await api("/api/batch", {
+        method: "POST",
+        body: JSON.stringify({ fixture, mode: mode || undefined }),
+      });
+      setData(d);
+      await refreshPolicy();
+    } catch (e) {
+      setErr(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const switchMode = async (mode) => {
+    setBusy(true);
+    setErr("");
+    try {
+      const d = await api("/api/batch/policy", {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      });
+      setPolicy(d);
+    } catch (e) {
+      setErr(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article className="sheet">
+      <div className="sheet-head">
+        <h1>多场次批跑</h1>
+        {data?.ok === true && <span className="verdict pass">本批全过</span>}
+        {data?.ok === false && <span className="verdict fail">本批有坏场</span>}
+      </div>
+      {err && <p className="fault">{err}</p>}
+      <p className="lead">
+        当前听边：{policy?.mode_axis || "读取中…"}（{policy?.mode || "-"}）
+      </p>
+      <div className="actions">
+        <select
+          value={fixture}
+          disabled={busy}
+          onChange={(e) => setFixture(e.target.value)}
+        >
+          {BATCH_FIXTURES.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
+        <button type="button" disabled={busy} onClick={() => runBatch("allred")}>
+          {busy ? "执行中…" : "按全灭档批跑"}
+        </button>
+        <button type="button" disabled={busy} onClick={() => runBatch("cutbad")}>
+          {busy ? "执行中…" : "按剔坏留好档批跑"}
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy}
+          onClick={() => switchMode("allred")}
+        >
+          切到全灭档
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy}
+          onClick={() => switchMode("cutbad")}
+        >
+          切到剔坏留好档
+        </button>
+      </div>
+      {policy?.lines?.length > 0 && (
+        <ol className="facts">
+          {policy.lines.map((line, i) => (
+            <li key={i}>
+              <span className="idx">{String(i + 1).padStart(2, "0")}</span>
+              <span>{line}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {data && (
+        <>
+          <p className="lead">{data.summary}</p>
+          {data.report && <div className="memo">{data.report}</div>}
+          {data?.table?.headers && (
+            <table className="grid-table">
+              <thead>
+                <tr>
+                  {data.table.headers.map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.table.rows.map((row, i) => (
+                  <tr key={i}>
+                    {row.map((cell, j) => (
+                      <td key={j}>{cell}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </article>
   );
 }
 
@@ -203,6 +382,7 @@ export default function App() {
           <Route path="/walls" element={<WallsPage />} />
           <Route path="/spots" element={<SpotsPage />} />
           <Route path="/sanitize" element={<SanitizePage />} />
+          <Route path="/batch" element={<BatchPage />} />
           <Route path="/pass" element={<PassPage />} />
           <Route path="/howto" element={<HowtoPage />} />
         </Routes>

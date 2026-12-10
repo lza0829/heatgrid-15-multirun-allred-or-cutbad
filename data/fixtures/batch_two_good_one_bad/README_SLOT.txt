@@ -1,1 +1,1 @@
-fixture slot batch_two_good_one_bad: fill reference.csv when wiring scenarios
+batch fixture batch_two_good_one_bad: 三场子目录，好场过帽、坏场帽内炸灯
